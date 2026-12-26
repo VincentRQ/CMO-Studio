@@ -1,0 +1,136 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from cmo_studio.__main__ import parser
+from cmo_studio.discovery import FOLDER, find_game
+
+
+class Discovery(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        self.steam = self.home / "Steam"
+        self.external = self.home / "Games Library"
+        (self.steam / "steamapps").mkdir(parents=True)
+        self.game = self.external / "steamapps" / "common" / FOLDER
+        self.game.mkdir(parents=True)
+        (self.game / "Command.exe").touch()
+        data = str(self.external).replace("\\", "\\\\")
+        (self.steam / "steamapps" / "libraryfolders.vdf").write_text(
+            f'"1"{{ "path" "{data}" }}', encoding="utf8"
+        )
+
+    @patch.dict(os.environ, {"CMO_HOME": ""})
+    def test_secondary(self):
+        self.assertEqual(find_game(steam_roots=[self.steam]), self.game.resolve())
+
+    def test_override(self):
+        with patch.dict(os.environ, {"CMO_HOME": str(self.game)}):
+            self.assertEqual(find_game(), self.game.resolve())
+            with self.assertRaises(FileNotFoundError):
+                find_game(self.home, [self.steam])
+
+    def test_multiple_words(self):
+        opts = parser().parse_args(["--game", str(self.game), "side", "Test Side"])
+        self.assertEqual(opts.game, self.game)
+        self.assertEqual(opts.name, "Test Side")
+
+    def test_auto_ack_opt_in(self):
+        self.assertFalse(parser().parse_args(["watch", "30"]).ack_messages)
+        self.assertTrue(
+            parser().parse_args(["watch", "30", "--ack-messages"]).ack_messages
+        )
+
+
+@unittest.skipUnless(sys.platform == "win32", "Win32")
+class Controls(unittest.TestCase):
+    def test_refuses_foreground_desktop(self):
+        from cmo_studio import controller as c
+
+        for current, active in [
+            ("Default", "Default"),
+            (c.NAME, c.NAME.lower()),
+            ("Other", "Default"),
+        ]:
+            with (
+                patch.object(c, "current", return_value=current),
+                patch.object(c, "inputdesk", return_value=active),
+                self.assertRaises(RuntimeError),
+            ):
+                c.ensure()
+
+    def test_rejects_unrelated_process(self):
+        from cmo_studio import controller as c
+
+        with (
+            patch.object(c, "ensure"),
+            patch.object(
+                c.proc, "GetWindowThreadProcessId", return_value=(1, os.getpid())
+            ),
+            patch.object(c, "EXE", Path(c.__file__)),
+            self.assertRaises(RuntimeError),
+        ):
+            c.check(10)
+
+    def test_read_new_complete_lines(self):
+        from cmo_studio.controller import LogTail
+
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "test"
+            log.write_bytes(b"old\n")
+            cursor = LogTail(log)
+            with log.open("ab") as fd:
+                fd.write(b"only\npart")
+            self.assertEqual(cursor.poll(), ["only"])
+            self.assertEqual(cursor.poll(), [])
+            with log.open("ab") as fd:
+                fd.write(b"ial\n")
+            self.assertEqual(cursor.poll(), ["partial"])
+            log.write_bytes(b"a\n")
+            self.assertEqual(cursor.poll(), ["a"])
+
+    def test_bad_lua(self):
+        from cmo_studio import controller as c
+
+        with tempfile.TemporaryDirectory() as d, patch.object(c, "GAME", Path(d)):
+            with self.assertRaises(ValueError):
+                c.lua("   ")
+            file = Path(d) / "Lua" / "cmo_studio_request.lua"
+            file.parent.mkdir()
+            file.write_text("mine")
+            with self.assertRaises(FileExistsError):
+                c.lua("return 0")
+            self.assertEqual(file.read_text(), "mine")
+
+    def test_bounded_playtest(self):
+        from cmo_studio import watch
+
+        engine = MagicMock()
+        engine.windows.return_value = []
+        engine.w.GetWindowText.return_value = "Test"
+        with (
+            patch.object(watch, "c", engine),
+            patch.object(watch.time, "monotonic", side_effect=[0, 31]),
+        ):
+            watch.run(30, 2, False)
+        engine.simrun.assert_called_with(False)
+
+    def test_does_not_resume_confirmation(self):
+        from cmo_studio import watch
+
+        engine = MagicMock()
+        engine.windows.side_effect = [[1], [1, 2]]
+        engine.w.GetWindowText.side_effect = lambda h: "Confirm" if h == 2 else "Test"
+        engine.w.IsWindowEnabled.return_value = False
+        with patch.object(watch, "c", engine), self.assertRaises(RuntimeError):
+            watch.run(10, 1, True)
+        engine.pattern.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
