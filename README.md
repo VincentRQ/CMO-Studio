@@ -49,10 +49,10 @@ For a normal playtest from the start menu, use the following sequence.
 
 ```powershell
 & $studio monitors
-& $studio view --monitor 2 --width 960 --fps 2
+& $studio view --monitor 2 --width 960 --fps 1
 ```
 
-Use Ctrl+C in that terminal or `cmo-studio hide` in another. The viewer needs a main game window. The default position is the bottom right of a secondary display if available. Mouse clicks go to the application underneath. The viewer keeps one frame in memory and has no recording function. It captures the main map with PrintWindow. GPU surfaces, toolbars and separate dialogs can appear blank or incomplete. Use `status` and `tree` for dialogs.
+Use Ctrl+C in that terminal or `cmo-studio hide` in another. The viewer needs a main game window. The default position is the bottom right of a secondary display if available. Mouse clicks go to the application underneath. Start at one frame per second. Higher rates can trigger repeated paint requests in Command during combat. The viewer keeps one frame in memory and has no recording function. It captures the main map with PrintWindow. GPU surfaces, toolbars and separate dialogs can appear blank or incomplete. Use `status` and `tree` for dialogs.
 
 ## Inspect and control the private desktop
 

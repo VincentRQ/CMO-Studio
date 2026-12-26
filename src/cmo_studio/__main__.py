@@ -27,7 +27,7 @@ def parser():
     )
     v.add_argument("--monitor", type=int, help="monitor number from monitors")
     v.add_argument("--width", type=int, default=920)
-    v.add_argument("--fps", type=int, default=2)
+    v.add_argument("--fps", type=int, default=1)
     cmd("hide", "Close the passive viewer")
     for action, text in [
         ("load", "Load a scenario for play"),

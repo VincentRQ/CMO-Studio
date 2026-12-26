@@ -54,7 +54,7 @@ def hide():
         w.PostMessage(h, C.WM_CLOSE, 0, 0)
 
 
-def view(monitor=None, width=920, fps=2):
+def view(monitor=None, width=920, fps=1):
     if w.FindWindow(CLASS, None):
         raise RuntimeError("Viewer already open. Use hide before changing monitors.")
     displays = monitors()

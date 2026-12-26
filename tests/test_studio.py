@@ -40,6 +40,10 @@ class Discovery(unittest.TestCase):
         self.assertEqual(opts.game, self.game)
         self.assertEqual(opts.name, "Test Side")
 
+    def test_passive_rate(self):
+        self.assertEqual(parser().parse_args(["view"]).fps, 1)
+        self.assertEqual(parser().parse_args(["view", "--fps", "3"]).fps, 3)
+
     def test_auto_ack_opt_in(self):
         self.assertFalse(parser().parse_args(["watch", "30"]).ack_messages)
         self.assertTrue(
