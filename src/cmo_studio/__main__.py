@@ -1,4 +1,4 @@
-"""Drive the private Command editor and simulation without changing the input desktop."""
+"""Drive the Command editor and simulation without changing the input desktop."""
 
 import argparse
 import sys
@@ -12,14 +12,22 @@ def parser():
         type=Path,
         help="folder containing Command.exe (default CMO_HOME or Steam)",
     )
+    p.add_argument(
+        "--visible",
+        action="store_true",
+        help="Use the actual Studio-launched game window on the normal desktop",
+    )
     sub = p.add_subparsers(dest="command", required=True)
 
     def cmd(name, help):
         return sub.add_parser(name, help=help, description=help)
 
     cmd("doctor", "Locate Command and report the current desktop")
-    cmd("start", "Launch Command on a private desktop")
-    cmd("status", "List private game windows and handles")
+    cmd("start", "Launch Command (private unless --visible)")
+    cmd("status", "List Studio game windows and handles")
+    cmd(
+        "place", "Move the real game window to a monitor without activating it"
+    ).add_argument("monitor", type=int)
     cmd("monitors", "List monitors in viewer order")
     v = cmd(
         "view",
@@ -83,6 +91,8 @@ def execute(a):
     from . import controller as c
 
     op = a.command
+    if a.visible and op in ("view", "hide"):
+        raise ValueError("The mirror only applies to private sessions")
     if op in ("monitors", "view", "hide"):
         from . import viewer
 
@@ -94,7 +104,7 @@ def execute(a):
             return viewer.hide()
         c.configure(a.game)
         return viewer.view(a.monitor, a.width, a.fps)
-    c.configure(a.game)
+    c.configure(a.game, visible=a.visible)
     if op == "doctor":
         print("Command", c.EXE)
         print("Input desktop", c.inputdesk())
@@ -112,6 +122,8 @@ def execute(a):
         return c.start()
     if op == "status":
         return c.show()
+    if op == "place":
+        return c.place(a.monitor)
     if op == "menu":
         return c.menu(a.group, a.item)
     if op == "console":

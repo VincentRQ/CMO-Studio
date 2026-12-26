@@ -1,6 +1,8 @@
-"""Drive a dedicated, non-input Windows desktop for Command without switching desktops."""
+"""Control isolated or visibly launched Command windows by handle."""
 
 import ctypes as ct
+import json
+import os
 import time
 from pathlib import Path
 
@@ -17,8 +19,14 @@ NAME = "CMO_Studio"
 GAME = EXE = None
 
 
-def configure(game=None):
-    global GAME, EXE
+VISIBLE = False
+owner = None
+
+
+def configure(game=None, *, visible=False):
+    global GAME, EXE, VISIBLE, owner
+    VISIBLE = visible
+    owner = None
     GAME = find_game(game)
     EXE = GAME / "Command.exe"
 
@@ -35,7 +43,27 @@ def inputdesk():
     return desktop(ws.OpenInputDesktop(0, False, 1))
 
 
+def owner_file():
+    return Path(os.environ["LOCALAPPDATA"]) / "CMO-Studio" / "visible.json"
+
+
+def owns(pid):
+    if not VISIBLE:
+        return True
+    if not owner or owner[0] != pid:
+        return False
+    try:
+        p = psutil.Process(pid)
+        return p.create_time() == owner[1] and Path(p.exe()).samefile(EXE)
+    except (psutil.Error, OSError):
+        return False
+
+
 def ensure():
+    if VISIBLE:
+        if current().casefold() != "default":
+            raise RuntimeError("Visible Studio requires the normal Windows desktop")
+        return
     if current() != NAME or inputdesk().casefold() == NAME.casefold():
         raise RuntimeError("Studio must be on an isolated non-input desktop.")
 
@@ -44,11 +72,23 @@ def connect(create=False):
     global desk, w
     if GAME is None:
         configure()
-    if create:
+    global owner
+    if VISIBLE:
+        ensure()
+        desk = ws.OpenDesktop("Default", 0, False, 0x41)
+        owner = None
+        try:
+            record = json.loads(owner_file().read_text("utf8"))
+            owner = (int(record["pid"]), float(record["created"]))
+            if not owns(owner[0]):
+                owner = None
+        except (FileNotFoundError, ValueError, TypeError, KeyError, OverflowError):
+            owner = None
+    elif create:
         desk = ws.CreateDesktop(NAME, 0, 0x1FF, None)
     else:
         desk = ws.OpenDesktop(NAME, 0, False, 0x1FF)
-    if current() != NAME:
+    if not VISIBLE and current() != NAME:
         desk.SetThreadDesktop()
     ensure()
     import win32gui as w
@@ -66,7 +106,7 @@ def windows():
 
     def visit(h, _):
         _, pid = proc.GetWindowThreadProcessId(h)
-        if w.IsWindowVisible(h) and psutil.pid_exists(pid):
+        if owns(pid) and w.IsWindowVisible(h) and psutil.pid_exists(pid):
             try:
                 if Path(psutil.Process(pid).exe()).samefile(EXE):
                     found.append(h)
@@ -104,14 +144,18 @@ def show():
 def check(h):
     ensure()
     _, p = proc.GetWindowThreadProcessId(h)
-    if not Path(psutil.Process(p).exe()).samefile(EXE) or w.GetAncestor(h, 2) not in {
-        int(x) for x in desk.EnumDesktopWindows()
-    }:
+    if (
+        not owns(p)
+        or not Path(psutil.Process(p).exe()).samefile(EXE)
+        or w.GetAncestor(h, 2) not in {int(x) for x in desk.EnumDesktopWindows()}
+    ):
         raise RuntimeError("Outside CMO Studio")
     return h
 
 
 def start():
+    global owner
+    ensure()
     for process in psutil.process_iter(["name", "exe"]):
         if (process.info["name"] or "").lower() == "command.exe":
             path = process.info["exe"]
@@ -121,10 +165,23 @@ def start():
                 )
     info = proc.STARTUPINFO()
     info.lpDesktop = r"WinSta0\CMO_Studio"
+    if VISIBLE:
+        target = owner_file()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        info.lpDesktop = "WinSta0\\Default"
+        info.dwFlags = C.STARTF_USESHOWWINDOW
+        info.wShowWindow = C.SW_SHOWNOACTIVATE
     ph, _, pid, _ = proc.CreateProcess(
         str(EXE), '"' + str(EXE) + '"', None, None, False, 0, None, str(GAME), info
     )
-    print("Started", pid, "on", NAME, flush=True)
+    if VISIBLE:
+        owner = (pid, psutil.Process(pid).create_time())
+        staging = target.with_suffix(f".{pid}.tmp")
+        staging.write_text(
+            json.dumps({"pid": pid, "created": owner[1]}), encoding="utf8"
+        )
+        staging.replace(target)
+    print("Started", pid, "on", current(), flush=True)
     time.sleep(3)
     status = proc.GetExitCodeProcess(ph)
     if status != 259:
@@ -197,6 +254,39 @@ def main():
     if len(handles) != 1:
         raise RuntimeError("Multiple game windows in Studio")
     return handles[0]
+
+
+def place(monitor):
+    """Move the visible game to another display without activating it."""
+    if not VISIBLE:
+        raise ValueError("Use --visible for the real window")
+    from .viewer import monitors
+
+    screens = monitors()
+    if not 1 <= monitor <= len(screens):
+        raise ValueError("Choose a display number from monitors")
+    h = check(main())
+    if w.IsIconic(h):
+        raise ValueError("Restore the minimised game first")
+    left, top, right, bottom = screens[monitor - 1]["Work"]
+    l, t, r, b = w.GetWindowRect(h)
+    zoomed = w.GetWindowPlacement(h)[1] == C.SW_SHOWMAXIMIZED
+    dx = max(0, (r - l - w.GetClientRect(h)[2]) // 2) if zoomed else 0
+    width = right - left + 2 * dx
+    height = bottom - top + 2 * dx
+    if not zoomed:
+        width = min(width, r - l)
+        height = min(height, b - t)
+    w.SetWindowPos(
+        check(h),
+        C.HWND_TOP,
+        left - dx,
+        top - dx,
+        width,
+        height,
+        C.SWP_NOACTIVATE | C.SWP_NOOWNERZORDER,
+    )
+    print("Main window", w.GetWindowRect(h))
 
 
 def menu(group, item=None):

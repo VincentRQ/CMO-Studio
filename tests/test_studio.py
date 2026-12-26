@@ -98,6 +98,53 @@ class Controls(unittest.TestCase):
             log.write_bytes(b"a\n")
             self.assertEqual(cursor.poll(), ["a"])
 
+    def test_visible_ownership(self):
+        from cmo_studio import controller as c
+
+        with (
+            patch.object(c, "VISIBLE", True),
+            patch.object(c, "owner", (12, 123)),
+            patch.object(c, "EXE", Path(sys.executable)),
+            patch.object(c.psutil, "Process") as make,
+        ):
+            self.assertFalse(c.owns(11))
+            make.assert_not_called()
+            make.return_value.create_time.return_value = 122
+            make.return_value.exe.return_value = sys.executable
+            self.assertFalse(c.owns(12))
+            make.return_value.create_time.return_value = 123
+            self.assertTrue(c.owns(12))
+            make.return_value.exe.return_value = __file__
+            self.assertFalse(c.owns(12))
+            with patch.object(c, "owner", None):
+                self.assertFalse(c.owns(12))
+
+    def test_visible_place(self):
+        from cmo_studio import controller as c
+
+        opts = parser().parse_args(["--visible", "place", "2"])
+        self.assertTrue(opts.visible)
+        self.assertFalse(parser().parse_args(["status"]).visible)
+        with (
+            patch.object(c, "VISIBLE", True),
+            patch(
+                "cmo_studio.viewer.monitors",
+                return_value=[{}, {"Work": (1700, 0, 3300, 950)}],
+            ),
+            patch.object(c, "main", return_value=20),
+            patch.object(c, "check", return_value=20),
+            patch.object(c, "w", create=True) as w,
+        ):
+            w.IsIconic.return_value = False
+            w.GetWindowPlacement.return_value = (0, 1)
+            w.GetWindowRect.return_value = (0, 0, 1440, 900)
+            c.place(opts.monitor)
+            args = w.SetWindowPos.call_args.args
+            self.assertEqual(args[2:6], (1700, 0, 1440, 900))
+            self.assertTrue(args[-1] & c.C.SWP_NOACTIVATE)
+            with self.assertRaises(ValueError):
+                c.place(0)
+
     def test_bad_lua(self):
         from cmo_studio import controller as c
 

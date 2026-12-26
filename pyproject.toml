@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cmo-studio"
-version = "0.1.1"
+version = "0.2.0"
 description = "Local Windows controls and a passive live view for the Command: Modern Operations editor"
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-MITNC-1.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
